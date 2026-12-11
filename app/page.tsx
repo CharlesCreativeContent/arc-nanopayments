@@ -152,7 +152,7 @@ export default function Home() {
       <main>
         {/* Hero */}
         <section className="border-b bg-gradient-to-b from-secondary to-background">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-6 py-16 sm:py-24 lg:grid-cols-[1.1fr_1fr]">
+          <div className="mx-auto max-w-6xl px-6 py-16 sm:py-24">
             <div>
               <Badge variant="secondary" className="mb-6">
                 x402 · Circle Gateway · Arc Testnet
@@ -160,7 +160,16 @@ export default function Home() {
               <h1 className="max-w-3xl text-4xl font-semibold tracking-tight text-foreground sm:text-5xl">
                 Let your agent pay for AI models, one call at a time.
               </h1>
-              <p className="mt-6 max-w-2xl text-lg text-muted-foreground">
+              {/* Remote stock image; a plain <img> keeps it out of the Next image optimizer. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={HERO_IMAGE}
+                alt="Humanoid robots working at office desks, with stock-market charts on their monitors"
+                width={1024}
+                height={574}
+                className="mt-10 aspect-[1024/574] w-full max-w-4xl rounded-xl border object-cover shadow-lg"
+              />
+              <p className="mt-10 max-w-2xl text-lg text-muted-foreground">
                 Text, image and voice models from Replicate, each behind an HTTP
                 402 paywall. Agents pay per request in USDC nanopayments on Arc,
                 with no API keys, subscriptions or prepaid credits. Circle
@@ -184,15 +193,6 @@ export default function Home() {
                 </Suspense>
               </p>
             </div>
-            {/* Remote stock image; a plain <img> keeps it out of the Next image optimizer. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={HERO_IMAGE}
-              alt=""
-              width={1024}
-              height={574}
-              className="w-full rounded-xl border object-cover shadow-lg"
-            />
           </div>
         </section>
 
