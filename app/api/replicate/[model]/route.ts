@@ -1,31 +1,17 @@
-/**
- * Copyright 2026 Circle Internet Group, Inc.  All rights reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
- * SPDX-License-Identifier: Apache-2.0
- */
+// SPDX-License-Identifier: Apache-2.0
 
 import { NextRequest, NextResponse } from "next/server";
 import { withGateway } from "@/lib/x402";
 import {
   buildInput,
   getModel,
+  ModelError,
   runModel,
   type ReplicateModel,
 } from "@/lib/replicate";
 
-// Image models can take a while; allow up to 60s on serverless hosts.
+// Model calls can take a while; allow up to 60s on serverless hosts.
+// `runModel` uses a 50s budget so it finishes (or fails cleanly) first.
 export const maxDuration = 60;
 
 function makeHandler(m: ReplicateModel) {
@@ -37,11 +23,13 @@ function makeHandler(m: ReplicateModel) {
     try {
       return NextResponse.json(await runModel(m, parsed.input));
     } catch (error) {
+      const status = error instanceof ModelError ? error.status : 502;
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`[replicate] ${m.model} failed:`, message);
+      console.error(`[replicate] ${m.model} failed (${status}):`, message);
+      // Non-2xx means `withGateway` skips settlement: the buyer is not charged.
       return NextResponse.json(
-        { error: "Model call failed", message },
-        { status: 502 },
+        { error: status === 504 ? "Model timed out" : "Model call failed", message, charged: false },
+        { status },
       );
     }
   };

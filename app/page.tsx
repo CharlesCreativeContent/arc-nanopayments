@@ -1,22 +1,8 @@
-/**
- * Copyright 2026 Circle Internet Group, Inc.  All rights reserved.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
- * SPDX-License-Identifier: Apache-2.0
- */
+// SPDX-License-Identifier: Apache-2.0
 
+import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import {
   ArrowRight,
   Bot,
@@ -30,10 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { MODELS } from "@/lib/replicate";
-
-// Render per request so the live/mock badge follows REPLICATE_API_TOKEN at runtime
-export const dynamic = "force-dynamic";
+import { MODELS, inputKeys } from "@/lib/replicate";
 
 const steps = [
   {
@@ -94,8 +77,24 @@ function CodeBlock({ title, code }: { title: string; code: string }) {
   );
 }
 
-export default function Home() {
+/**
+ * Reads REPLICATE_API_TOKEN per request (not at build time). With
+ * `cacheComponents` on, `connection()` keeps this small piece dynamic
+ * while the rest of the page is prerendered.
+ */
+async function ReplicateModeBadge() {
+  await connection();
   const live = Boolean(process.env.REPLICATE_API_TOKEN);
+  return (
+    <span className={live ? "text-green-600" : "text-amber-600"}>
+      {live
+        ? "live (REPLICATE_API_TOKEN set)"
+        : "mock (set REPLICATE_API_TOKEN for real outputs)"}
+    </span>
+  );
+}
+
+export default function Home() {
 
   return (
     <div className="min-h-screen">
@@ -105,16 +104,16 @@ export default function Home() {
             Arc <span className="text-muted-foreground">×</span> Replicate
           </Link>
           <nav className="flex items-center gap-1 text-sm">
-            <Button asChild variant="ghost" size="sm">
+            <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
               <a href="#how-it-works">How it works</a>
             </Button>
-            <Button asChild variant="ghost" size="sm">
+            <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
               <a href="#models">Models</a>
             </Button>
-            <Button asChild variant="ghost" size="sm">
+            <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
               <a href="#quickstart">Quickstart</a>
             </Button>
-            <Button asChild size="sm" className="ml-2">
+            <Button asChild size="sm" className="sm:ml-2">
               <Link href="/dashboard">
                 <LayoutDashboard size={14} />
                 Seller dashboard
@@ -153,11 +152,9 @@ export default function Home() {
             </div>
             <p className="mt-6 text-xs text-muted-foreground">
               Replicate mode:{" "}
-              <span className={live ? "text-green-600" : "text-amber-600"}>
-                {live
-                  ? "live (REPLICATE_API_TOKEN set)"
-                  : "mock (set REPLICATE_API_TOKEN for real outputs)"}
-              </span>
+              <Suspense fallback={<span>checking…</span>}>
+                <ReplicateModeBadge />
+              </Suspense>
             </p>
           </div>
         </section>
@@ -209,6 +206,9 @@ export default function Home() {
                         <p className="mt-1 text-xs text-muted-foreground">
                           {m.provider} · {m.model}
                         </p>
+                        <p className="mt-3 text-sm text-muted-foreground">
+                          {m.description}
+                        </p>
                       </div>
                       <div className="text-right">
                         <div className="font-mono text-lg font-semibold text-foreground">
@@ -218,13 +218,12 @@ export default function Home() {
                       </div>
                     </CardHeader>
                     <CardContent className="mt-auto space-y-3 text-sm">
-                      <p className="text-muted-foreground">{m.description}</p>
                       <div className="rounded-md border bg-background px-3 py-2 font-mono text-xs">
                         POST /api/replicate/{m.slug}
                       </div>
                       <div className="flex flex-wrap gap-1">
                         <Badge variant="outline">{m.kind}</Badge>
-                        {m.allowedInputs.map((k) => (
+                        {inputKeys(m).map((k) => (
                           <Badge key={k} variant="secondary" className="font-mono">
                             {k}
                           </Badge>

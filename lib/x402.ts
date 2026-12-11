@@ -17,7 +17,7 @@
  */
 
 import { BatchFacilitatorClient } from "@circle-fin/x402-batching/server";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 
 // Arc Testnet contract addresses (from @circle-fin/x402-batching SDK)
@@ -29,10 +29,15 @@ export const sellerAddress = process.env.SELLER_ADDRESS as `0x${string}`;
 
 const facilitator = new BatchFacilitatorClient();
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+// Created on first use, so the unpaid 402 path works before Supabase is configured.
+let supabase: SupabaseClient | null = null;
+function getSupabase(): SupabaseClient {
+  supabase ??= createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  );
+  return supabase;
+}
 
 interface PaymentPayload {
   x402Version: number;
@@ -172,7 +177,7 @@ export function withGateway(
       ).toString();
       const payer = settleResult.payer ?? verifyResult.payer ?? "unknown";
 
-      const { error } = await supabase.from("payment_events").insert({
+      const { error } = await getSupabase().from("payment_events").insert({
         endpoint,
         payer,
         amount_usdc: amountUsdc,

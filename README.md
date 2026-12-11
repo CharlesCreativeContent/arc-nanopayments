@@ -1,39 +1,74 @@
 # Arc × Replicate: Pay-per-call AI Models for Agents
 
-Let an AI agent pay for and use [Replicate](https://replicate.com) models one call at a time, using gasless USDC nanopayments from [Circle Nanopayments](https://www.circle.com/nanopayments) on Arc. Each model sits behind an [x402](https://www.x402.org/) `402 Payment Required` paywall. The agent signs an offchain USDC authorization for each request and gets the model output back. It needs no Replicate account, API key, or subscription.
+[![CI](https://github.com/CharlesCreativeContent/arc-nanopayments/actions/workflows/ci.yml/badge.svg)](https://github.com/CharlesCreativeContent/arc-nanopayments/actions/workflows/ci.yml)
 
-- **Seller:** a Next.js app with a landing page, a free model catalog (`GET /api/models`), x402-protected Replicate endpoints (`POST /api/replicate/<model>`), and a seller dashboard to watch payments arrive and withdraw earnings.
-- **Buyer:** an agent script (`npm run agent:replicate`) that discovers the catalog, funds its Circle Gateway balance, and pays per call to run models.
+This demo lets an AI agent pay for and use [Replicate](https://replicate.com) models one call at a time. Payments are gasless USDC nanopayments on [Arc](https://arc.circle.com/), made through [Circle Nanopayments](https://www.circle.com/nanopayments).
 
-Circle Gateway batches many signed offchain authorizations into a single onchain settlement, enabling economically viable sub-cent payments.
+Each model sits behind an [x402](https://www.x402.org/) `402 Payment Required` paywall. For each request, the agent signs an offchain USDC authorization and gets the model output back. It needs no Replicate account, API key or subscription. Circle Gateway batches the signed authorizations into a single onchain settlement, which is what makes a $0.001 call economical.
 
-<img alt="Arc Nanopayments Demo dashboard" src="public/screenshot.png" />
+<img alt="Model catalog on the landing page" src="public/landing.png" />
+
+The app has two sides:
+
+| Side | What it is |
+| --- | --- |
+| **Seller** (Next.js app) | A landing page and a free model catalog (`GET /api/models`). Paid Replicate endpoints (`POST /api/replicate/<model>`). A seller dashboard to watch payments arrive and withdraw earnings. |
+| **Buyer** (`npm run agent:replicate`) | An agent script. It reads the catalog, tops up its Circle Gateway balance, and pays for each model call. |
 
 ## Table of Contents
 
+- [Quick Look (No Accounts Needed)](#quick-look-no-accounts-needed)
 - [Prerequisites](#prerequisites)
 - [Getting Started](#getting-started)
 - [How It Works](#how-it-works)
 - [Replicate Model Endpoints](#replicate-model-endpoints)
-- [Paywalled Endpoints](#paywalled-endpoints)
+- [Design Decisions](#design-decisions)
+- [Other Paywalled Endpoints](#other-paywalled-endpoints)
 - [Seller Dashboard](#seller-dashboard)
+- [Project Structure](#project-structure)
+- [Testing & CI](#testing--ci)
 - [Environment Variables](#environment-variables)
+- [Limitations & Next Steps](#limitations--next-steps)
 - [Demo Credentials](#demo-credentials)
+- [Credits](#credits)
+
+## Quick Look (No Accounts Needed)
+
+You can see the catalog and the paywall without wallets, Supabase or Replicate:
+
+```bash
+npm install
+cp .env.example .env.local
+npm run dev
+```
+
+Then open `http://localhost:3000`, or use curl:
+
+```bash
+# Free: list models, prices and endpoints
+curl http://localhost:3000/api/models
+
+# Paid: without a payment you get 402 plus a PAYMENT-REQUIRED header (base64 JSON)
+curl -i -X POST http://localhost:3000/api/replicate/flux-schnell \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"an isometric city made of USDC coins"}'
+```
+
+To make real payments, follow [Getting Started](#getting-started).
 
 ## Prerequisites
 
-- **Node.js v22+** — Install via [nvm](https://github.com/nvm-sh/nvm)
-- **Supabase CLI** — Install via `npm install -g supabase` or see [Supabase CLI docs](https://supabase.com/docs/guides/cli/getting-started)
-- **Docker Desktop** (only if using the local Supabase path) — [Install Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- *(Optional)* A **[Replicate API token](https://replicate.com/account/api-tokens)**. It enables real model outputs. Without it, the Replicate endpoints still take payments but return mock outputs.
-- *(Optional)* An **[OpenAI API key](https://platform.openai.com/api-keys)** — enables the LLM-driven payment agent. Without it, the agent runs in mock mode with scripted tool calls.
+- **Node.js v22+**: install via [nvm](https://github.com/nvm-sh/nvm).
+- **Supabase CLI**: install with `npm install -g supabase`, or see the [Supabase CLI docs](https://supabase.com/docs/guides/cli/getting-started).
+- **Docker Desktop**, only if you use the local Supabase path: [install Docker Desktop](https://www.docker.com/products/docker-desktop/).
+- *(Optional)* A **[Replicate API token](https://replicate.com/account/api-tokens)** for real model outputs. Without one, the Replicate endpoints still take payments but return mock outputs.
 
 ## Getting Started
 
 1. Clone the repository and install dependencies:
 
    ```bash
-   git clone https://github.com/charlescreativecontent/arc-nanopayments.git
+   git clone https://github.com/CharlesCreativeContent/arc-nanopayments.git
    cd arc-nanopayments
    npm install
    ```
@@ -44,7 +79,7 @@ Circle Gateway batches many signed offchain authorizations into a single onchain
    cp .env.example .env.local
    ```
 
-   Then edit `.env.local` and fill in all required values (see [Environment Variables](#environment-variables) section below).
+   Then edit `.env.local` and fill in the required values. See [Environment Variables](#environment-variables).
 
 3. Generate seller and buyer wallets:
 
@@ -52,9 +87,9 @@ Circle Gateway batches many signed offchain authorizations into a single onchain
    npm run generate-wallets
    ```
 
-   This creates two EVM wallets (seller and buyer) and writes the addresses and private keys to `.env.local`. Follow the on-screen instructions to fund the buyer wallet with testnet USDC via the [Circle faucet](https://faucet.circle.com/).
+   This creates two EVM wallets (seller and buyer) and writes their addresses and private keys to `.env.local`. Follow the on-screen instructions to fund the buyer wallet with testnet USDC from the [Circle faucet](https://faucet.circle.com/).
 
-4. Set up the database — Choose one of the two paths below:
+4. Set up the database. Choose one of the two paths below:
 
    <details>
    <summary><strong>Path 1: Local Supabase (Docker)</strong></summary>
@@ -66,7 +101,7 @@ Circle Gateway batches many signed offchain authorizations into a single onchain
    npx supabase migration up
    ```
 
-   The output of `npx supabase start` will display the Supabase URL and API keys needed for your `.env.local`.
+   The output of `npx supabase start` shows the Supabase URL and API keys for your `.env.local`.
 
    </details>
 
@@ -80,87 +115,93 @@ Circle Gateway batches many signed offchain authorizations into a single onchain
    npx supabase db push
    ```
 
-   Retrieve your project URL and API keys from the Supabase dashboard under **Settings > API**.
+   Find your project URL and API keys in the Supabase dashboard under **Settings > API**.
 
    </details>
 
-5. Start the development server:
+5. *(Optional)* Add `REPLICATE_API_TOKEN` to `.env.local` for real model outputs.
+
+6. Start the development server:
 
    ```bash
    npm run dev
    ```
 
-   The landing page will be available at `http://localhost:3000`, and the seller dashboard at `http://localhost:3000/dashboard`.
+   The landing page is at `http://localhost:3000`. The seller dashboard is at `http://localhost:3000/dashboard` (sign in with the [demo credentials](#demo-credentials)).
 
-6. Have your agent pay for Replicate models:
+7. In a second terminal, have your agent pay for Replicate models:
 
    ```bash
    # List models and prices
    npm run agent:replicate -- --list
 
-   # Pay for one call to a model (defaults to llama-3-8b)
+   # Pay for one call (defaults to llama-3-8b when --model is omitted)
    npm run agent:replicate -- --model flux-schnell "an isometric city made of USDC coins"
 
    # Call every model once with the same prompt
    npm run agent:replicate -- --all "what is a nanopayment?"
    ```
 
-   The agent uses `BUYER_PRIVATE_KEY`. It deposits `DEPOSIT_AMOUNT` (default `1`) USDC into Circle Gateway if its balance is too low, then pays for each call with a signed x402 authorization. Payments show up live on the seller dashboard.
+   The agent signs with `BUYER_PRIVATE_KEY`. If its Gateway balance can't cover the calls, it first deposits `DEPOSIT_AMOUNT` USDC (default `1`) into Circle Gateway. That deposit is the only onchain transaction the buyer makes. Each call after that is a signed x402 authorization, and payments appear live on the seller dashboard.
 
-7. *(Optional)* Run the load-generating payment agent against the original demo endpoints:
+8. *(Optional)* Run the load-generator agent against the [other paywalled endpoints](#other-paywalled-endpoints):
 
    ```bash
    npm run agent
-   ```
 
-   The agent uses the buyer wallet to purchase resources from the x402-protected premium endpoints, paying with USDC on the Arc Testnet. If `OPENAI_API_KEY` is set, the agent uses the LLM to decide which tools to call; otherwise it falls back to a scripted mock run. You can optionally pass a custom query:
-
-   ```bash
-   npm run agent -- "Buy me a quote at http://localhost:3000/api/premium/quote"
-   ```
-
-   To set a USDC spending limit, use the `--limit` flag. The agent will pause when the limit is reached and prompt for additional allowance:
-
-   ```bash
+   # Stop at a USDC spending limit and ask for more allowance
    npm run agent -- --limit 0.5
    ```
+
+   This agent creates a throwaway wallet and funds it from the buyer wallet. It then makes one payment per second, rotating through the four `/api/premium/*` endpoints, and tops up Gateway automatically when the balance drops below 0.5 USDC. It's useful for watching the dashboard under steady traffic.
 
 ## How It Works
 
 ```
-Agent                                     Seller (Next.js)                   Replicate
-  │  GET /api/models ───────────────────▶ catalog + prices (free)
-  │  POST /api/replicate/flux-schnell ──▶ 402 + PAYMENT-REQUIRED header
+Agent                                      Seller (Next.js)                       Replicate
+  │  GET /api/models ────────────────────▶ catalog + prices (free)
+  │  POST /api/replicate/flux-schnell ───▶ validate input (400 if bad)
+  │                                        402 + PAYMENT-REQUIRED header
   │  sign USDC authorization (offchain)
-  │  POST + PAYMENT-SIGNATURE header ───▶ verify via Circle Gateway
-  │                                       run model ─────────────────────▶ prediction
-  │                                       settle payment only on success ◀─ output
-  │  ◀──────────────────────── model output + PAYMENT-RESPONSE header
+  │  POST + PAYMENT-SIGNATURE header ────▶ verify with Circle Gateway
+  │                                        run prediction ──────────────────────▶ model
+  │                                        settle only if it succeeded ◀────────── output
+  │  ◀───────────────────────── 200 output + PAYMENT-RESPONSE header
 ```
 
-- Built with [Next.js](https://nextjs.org/) App Router and [Supabase](https://supabase.com/)
-- Uses the [x402 protocol](https://www.x402.org/) for HTTP 402 nanopayments with USDC on the [Arc Network](https://arc.circle.com/)
-- Uses [Circle's x402 batching SDK](https://www.npmjs.com/package/@circle-fin/x402-batching) (`GatewayClient`) for gasless payment facilitation
-- Landing page at `/` that lists the Replicate model catalog with prices, plus quickstart snippets
-- Proxies [Replicate](https://replicate.com/docs/reference/http) predictions through x402-protected routes. The seller holds the Replicate token, and buyers pay per call in USDC
-- Includes an AI payment agent built with [LangChain](https://js.langchain.com/) and [Deep Agents](https://www.npmjs.com/package/deepagents) that can check balances, deposit USDC into Gateway, verify endpoint support, and autonomously pay for x402-protected resources
-- Seller dashboard with real-time payment monitoring, Gateway balance display, and cross-chain withdrawal support
-- Payment events and withdrawals are persisted to Supabase with real-time subscriptions
-- Styled with [Tailwind CSS](https://tailwindcss.com) and components from [shadcn/ui](https://ui.shadcn.com/)
+- [Next.js](https://nextjs.org/) App Router. A shared wrapper, `withGateway` in [`lib/x402.ts`](lib/x402.ts), turns any route handler into an x402-paid endpoint.
+- [Circle's x402 batching SDK](https://www.npmjs.com/package/@circle-fin/x402-batching): `BatchFacilitatorClient` on the seller and `GatewayClient` on the buyer.
+- The [Replicate HTTP API](https://replicate.com/docs/reference/http), called with `fetch` and no SDK. See [`lib/replicate.ts`](lib/replicate.ts).
+- [Supabase](https://supabase.com/) Postgres with realtime subscriptions, which store payments and withdrawals for the dashboard.
+- [Tailwind CSS](https://tailwindcss.com) and [shadcn/ui](https://ui.shadcn.com/).
 
 ## Replicate Model Endpoints
 
 | Endpoint | Method | Price (USDC) | Replicate model | Output |
 | --- | --- | --- | --- | --- |
-| `/api/models` | GET | Free | — | Catalog of models, prices, endpoints and example bodies |
-| `/api/replicate/llama-3-8b` | POST | $0.001 | `meta/meta-llama-3-8b-instruct` | Text |
-| `/api/replicate/llama-3-70b` | POST | $0.005 | `meta/meta-llama-3-70b-instruct` | Text |
-| `/api/replicate/flux-schnell` | POST | $0.005 | `black-forest-labs/flux-schnell` | Image URL(s) |
-| `/api/replicate/flux-dev` | POST | $0.03 | `black-forest-labs/flux-dev` | Image URL(s) |
+| `/api/models` | GET | Free | — | Catalog: models, prices, endpoints, inputs, example bodies |
+| `/api/replicate/llama-3-8b` | POST | $0.001 | [`meta/meta-llama-3-8b-instruct`](https://replicate.com/meta/meta-llama-3-8b-instruct) | Text |
+| `/api/replicate/llama-3-70b` | POST | $0.005 | [`meta/meta-llama-3-70b-instruct`](https://replicate.com/meta/meta-llama-3-70b-instruct) | Text |
+| `/api/replicate/flux-schnell` | POST | $0.005 | [`black-forest-labs/flux-schnell`](https://replicate.com/black-forest-labs/flux-schnell) | Image URLs |
+| `/api/replicate/flux-dev` | POST | $0.03 | [`black-forest-labs/flux-dev`](https://replicate.com/black-forest-labs/flux-dev) | Image URLs |
 
-**Request body:** a JSON object with a required `prompt` of up to 4000 characters. Text models also accept `system_prompt`, `max_tokens`, `temperature` and `top_p`. Image models accept `aspect_ratio`, `output_format` and `seed`; `flux-dev` also accepts `guidance`. Any other key is dropped.
+### Request body
 
-**Response:**
+The body is a JSON object, validated with [zod](https://zod.dev). Any key not listed below is rejected.
+
+| Field | Models | Rule |
+| --- | --- | --- |
+| `prompt` | all | **Required.** A string of 1–4000 characters. |
+| `system_prompt` | text | A string of up to 4000 characters. |
+| `max_tokens` | text | An integer from 1 to 2048. Default 512. |
+| `temperature` | text | A number from 0 to 2. Default 0.7. |
+| `top_p` | text | A number from 0 to 1. |
+| `aspect_ratio` | image | One of `1:1` (default), `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`. |
+| `output_format` | image | `webp` (default), `png` or `jpg`. |
+| `seed` | image | An integer ≥ 0. |
+| `guidance` | `flux-dev` | A number from 0 to 10. |
+
+### Response
 
 ```json
 {
@@ -170,90 +211,144 @@ Agent                                     Seller (Next.js)                   Rep
   "prediction_id": "abc123",
   "status": "succeeded",
   "output": ["https://replicate.delivery/.../out-0.webp"],
+  "metrics": { "predict_time": 0.62 },
   "mock": false,
   "timestamp": "2026-12-11T12:00:00.000Z"
 }
 ```
 
-`output` is a string for text models and an array of URLs for image models.
+`output` is a string for text models and an array of URLs for image models. Without `REPLICATE_API_TOKEN`, `mock` is `true` and `output` is a placeholder.
 
-**Behavior:**
+### Status codes
 
-- An unknown model returns `404`, and a missing or invalid `prompt` returns `400`. Both are checked *before* payment is requested, so the agent never pays for a bad request.
-- Payment is **verified first, then the model runs, and the payment settles only if the model call succeeds**. If Replicate fails, the endpoint returns `502` and the buyer is not charged.
-- Without `REPLICATE_API_TOKEN`, responses carry `"mock": true` with placeholder output. You can demo the full payment flow without a Replicate account.
+| Status | Meaning | Is the buyer charged? |
+| --- | --- | --- |
+| `200` | Model output | Yes |
+| `400` | Invalid body (the message names the field) | No: rejected before payment is requested |
+| `402` | Payment required, or the payment failed verification or settlement | No |
+| `404` | Unknown model slug | No: rejected before payment is requested |
+| `502` | Replicate rejected the request or the prediction failed | No: the payment is not settled |
+| `504` | The prediction didn't finish within 50s (it is then cancelled) | No: the payment is not settled |
 
-**Adding a model:** add an entry to `MODELS` in [`lib/replicate.ts`](lib/replicate.ts) with a slug, the Replicate `owner/name`, a price, defaults and allowed inputs. It then shows up automatically on the landing page, in `/api/models`, and at `/api/replicate/<slug>`. Only [official models](https://replicate.com/collections/official), which can run without a version pin, work as they are.
+### Adding a model
 
-## Paywalled Endpoints
+Add an entry to `MODELS` in [`lib/replicate.ts`](lib/replicate.ts) with a slug, the Replicate `owner/name`, a price, defaults and an input schema. The model then shows up automatically on the landing page, in `/api/models` and at `/api/replicate/<slug>`. Only [official models](https://replicate.com/collections/official), which run without a pinned version, work without code changes.
 
-The seller also exposes the original demo's x402-protected API routes at different price points:
+## Design Decisions
+
+- **Buyers are only charged for successful calls.** The original `withGateway` flow is verify → settle → run the handler. That's fine for static content, but a model call can fail or time out. The Replicate routes pass `settleOnSuccess: true`, so the flow becomes verify → run the model → settle *only if the response is 2xx*. Verifying first still proves the buyer signed a valid authorization with enough Gateway balance before any compute runs.
+- **Input is checked before payment is requested.** The route validates the body before it returns a 402, so an agent never pays for a request that can't succeed.
+- **One catalog drives everything.** Prices, input schemas, the landing page, `/api/models` and the routes all come from one `MODELS` array. One dynamic route, `app/api/replicate/[model]`, serves every model, each at its own price.
+- **Fits a serverless time limit.** `runModel` uses Replicate's `Prefer: wait` header so fast models return in one round trip. Slower ones are polled, all within a 50s budget that fits the route's 60s `maxDuration`. A prediction that runs out of time is cancelled so it stops using Replicate credit.
+- **Mock mode.** Without a Replicate token, the full payment flow still works end to end, so the demo runs with nothing but testnet USDC.
+- **The seller holds the Replicate key.** Buyers never see it. They only need a wallet.
+
+## Other Paywalled Endpoints
+
+The seller also exposes the original sample's endpoints, which the load-generator agent (`npm run agent`) uses:
 
 | Endpoint | Method | Price (USDC) | Description |
 | --- | --- | --- | --- |
 | `/api/premium/quote` | GET | $0.001 | Returns a premium inspirational quote |
 | `/api/premium/dataset` | GET | $0.01 | Returns a small JSON analytics dataset |
 | `/api/premium/compute` | POST | $0.0003 | Performs text analysis on submitted content |
-| `/api/premium/agent-task` | GET | $0.03 | Returns a clue/step for a treasure hunt task |
-
-Each endpoint returns `402 Payment Required` for unpaid requests. The buyer agent automatically signs the authorization and retries with the payment signature to receive the content.
+| `/api/premium/agent-task` | GET | $0.03 | Returns a clue for a treasure hunt task |
 
 ## Seller Dashboard
 
-The dashboard at `/dashboard` (sign in at `/login`) shows every payment, Replicate calls included, and provides:
+The dashboard at `/dashboard` (sign in at `/login`) shows every payment, Replicate calls included:
 
-- **Gateway Balance** — Top-bar badge showing the seller's available Gateway balance, with a detail dialog for total, withdrawing, withdrawable, and wallet USDC balances
-- **Payments Table** — Real-time list of incoming nanopayments with filtering and sorting, linked to [Arc Testnet Explorer](https://testnet.arcscan.app)
-- **Withdraw Dialog** — Withdraw available USDC from Gateway to a wallet address on any supported testnet chain (Arc Testnet, Base Sepolia, Ethereum Sepolia, Arbitrum Sepolia, Optimism Sepolia, Avalanche Fuji, Polygon Amoy)
+- **Gateway Balance:** a top-bar badge showing the seller's available Gateway balance. A detail dialog shows the total, withdrawing, withdrawable and wallet USDC balances.
+- **Payments Table:** a real-time list of incoming nanopayments with filtering and sorting, linked to the [Arc Testnet Explorer](https://testnet.arcscan.app).
+- **Withdraw Dialog:** withdraws available USDC from Gateway to a wallet address on any supported testnet chain: Arc Testnet, Base Sepolia, Ethereum Sepolia, Arbitrum Sepolia, Optimism Sepolia, Avalanche Fuji or Polygon Amoy.
+
+<img alt="Seller dashboard" src="public/screenshot.png" />
+
+## Project Structure
+
+```
+app/
+  page.tsx                      Landing page (model catalog, how it works, quickstart)
+  login/page.tsx                Sign-in for the seller dashboard
+  dashboard/                    Seller dashboard (payments, balance, withdrawals)
+  api/models/route.ts           Free model catalog
+  api/replicate/[model]/route.ts  Paid Replicate endpoint (one route for every model)
+  api/premium/*                 Other paid sample endpoints
+  api/gateway/*                 Seller Gateway balance and withdrawals
+lib/
+  replicate.ts                  Model catalog, input schemas, Replicate client
+  x402.ts                       withGateway(): x402 paywall with Circle Gateway
+  *.test.ts                     Unit tests
+replicate-agent.mts             Buyer agent for Replicate models
+agent.mts                       Load-generator buyer agent
+generate-wallets.mts            Creates the seller and buyer wallets
+supabase/migrations/            payment_events and withdrawals tables
+```
+
+## Testing & CI
+
+```bash
+npm test            # Vitest unit tests
+npm run typecheck   # tsc --noEmit
+npm run lint        # ESLint
+```
+
+The tests mock Circle Gateway, Supabase and Replicate, so they need no network access or secrets. They cover:
+
+- **`lib/replicate.test.ts`:**
+  - the catalog is consistent, and every model's example body passes validation
+  - input validation: missing, empty or oversized prompts, wrong types, out-of-range values, unknown keys
+  - output normalization
+  - mock mode
+  - the Replicate client: immediate success, success after polling, upstream errors, timeout with cancellation
+- **`lib/x402.test.ts`:**
+  - the 402 response and its decodable payment requirements, including the atomic USDC amount
+  - failed verification
+  - the default settle-then-run order
+  - with `settleOnSuccess`, the order is run-then-settle, and a failed handler means nothing is settled or recorded
+
+[GitHub Actions](.github/workflows/ci.yml) runs lint, typecheck, tests and a production build on every push and pull request.
 
 ## Environment Variables
 
-Copy `.env.example` to `.env.local` and fill in the required values:
-
-```bash
-# Supabase
-NEXT_PUBLIC_SUPABASE_URL=your-project-url
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-or-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-
-# x402 / Circle Nanopayments
-SELLER_ADDRESS=0xYourWalletAddress
-SELLER_PRIVATE_KEY=0xYourSellerPrivateKey
-
-# Buyer wallet (for the payment agent)
-BUYER_ADDRESS=0xYourBuyerWalletAddress
-BUYER_PRIVATE_KEY=0xYourBuyerPrivateKey
-
-# AI Payment Agent (optional — omit to run in mock mode)
-# OPENAI_API_KEY=your-openai-api-key
-
-# Replicate (optional — omit to return mock model outputs)
-# REPLICATE_API_TOKEN=your-replicate-api-token
-```
+Copy `.env.example` to `.env.local` and fill in the values:
 
 | Variable | Scope | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | Public | Supabase project URL. |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase anonymous / publishable key. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-side | Supabase service-role key, used to record payment events and withdrawals. |
-| `SELLER_ADDRESS` | Server-side | EVM wallet address for receiving USDC payments. |
-| `SELLER_PRIVATE_KEY` | Server-side | Seller wallet private key, used for Gateway balance queries and withdrawals. |
-| `BUYER_ADDRESS` | Agent | Buyer wallet address for making payments. |
-| `BUYER_PRIVATE_KEY` | Agent | Buyer wallet private key for signing payment authorizations. |
-| `REPLICATE_API_TOKEN` | Server-side | *(Optional)* Replicate API token used by the seller to run models. If omitted, `/api/replicate/*` returns mock outputs. |
-| `BASE_URL` | Agent | *(Optional)* Seller URL the agents call. Defaults to `http://localhost:3000`. |
-| `DEPOSIT_AMOUNT` | Agent | *(Optional)* USDC to deposit into Gateway when the balance is low. Defaults to `1`. |
-| `OPENAI_API_KEY` | Agent | *(Optional)* OpenAI API key. If omitted, the agent runs in mock mode with scripted tool calls. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-side | Supabase service-role key, used to record payments and withdrawals. |
+| `SELLER_ADDRESS` | Server-side | EVM address that receives USDC payments. |
+| `SELLER_PRIVATE_KEY` | Server-side | Seller private key, used for Gateway balance queries and withdrawals. |
+| `REPLICATE_API_TOKEN` | Server-side | *(Optional)* Replicate token the seller uses to run models. Without it, `/api/replicate/*` returns mock outputs. |
+| `BUYER_ADDRESS` | Agent | Buyer wallet address. |
+| `BUYER_PRIVATE_KEY` | Agent | Buyer private key, used to sign payment authorizations. |
+| `BASE_URL` | Agent | *(Optional)* Seller URL the agents call. Default `http://localhost:3000`. |
+| `DEPOSIT_AMOUNT` | Agent | *(Optional)* USDC deposited into Gateway when the balance is low. Default `1`. |
 
-> **Tip:** Run `npm run generate-wallets` to auto-generate the `SELLER_ADDRESS`, `SELLER_PRIVATE_KEY`, `BUYER_ADDRESS`, and `BUYER_PRIVATE_KEY` values.
+> **Tip:** `npm run generate-wallets` fills in `SELLER_ADDRESS`, `SELLER_PRIVATE_KEY`, `BUYER_ADDRESS` and `BUYER_PRIVATE_KEY` for you.
+
+## Limitations & Next Steps
+
+This is a testnet demo. Before production you would want to address the following:
+
+- **Settlement after the work is done.** With `settleOnSuccess`, a buyer could spend the same Gateway balance elsewhere between verification and settlement. The model would then have run unpaid, and the endpoint returns 402. Holding the funds in escrow, or settling first and refunding on failure, would close that gap.
+- **No rate limiting or abuse protection** on the free and pre-payment validation paths.
+- **Fixed prices.** Prices are set per call, not metered on tokens, image size or Replicate's actual cost.
+- **Hard-coded catalog** in code rather than a database.
+- **Demo authentication.** The dashboard uses a single hard-coded login and a cookie flag.
 
 ## Demo Credentials
 
-The app uses a hardcoded demo account for local development:
+The dashboard uses a hard-coded demo account for local development:
 
 | Email | Password |
 | --- | --- |
 | `admin@example.com` | `123456` |
+
+## Credits
+
+This project builds on Circle's Arc Nanopayments sample application, licensed under [Apache-2.0](LICENSE). The Replicate integration, landing page, buyer agent, tests and CI were added on top of it. Files from the original sample keep their Circle copyright headers.
 
 ## Security & Usage Model
 
