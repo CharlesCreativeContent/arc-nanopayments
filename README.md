@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/CharlesCreativeContent/arc-nanopayments/actions/workflows/ci.yml/badge.svg)](https://github.com/CharlesCreativeContent/arc-nanopayments/actions/workflows/ci.yml)
 
-This demo lets an AI agent pay for and use [Replicate](https://replicate.com) models one call at a time. Payments are gasless USDC nanopayments on [Arc](https://arc.circle.com/), made through [Circle Nanopayments](https://www.circle.com/nanopayments).
+This demo lets an AI agent pay for and use [Replicate](https://replicate.com) text, image and voice models one call at a time. Payments are gasless USDC nanopayments on [Arc](https://arc.circle.com/), made through [Circle Nanopayments](https://www.circle.com/nanopayments).
 
 Each model sits behind an [x402](https://www.x402.org/) `402 Payment Required` paywall. For each request, the agent signs an offchain USDC authorization and gets the model output back. It needs no Replicate account, API key or subscription. Circle Gateway batches the signed authorizations into a single onchain settlement, which is what makes a $0.001 call economical.
 
@@ -184,14 +184,16 @@ Agent                                      Seller (Next.js)                     
 | `/api/replicate/llama-3-70b` | POST | $0.005 | [`meta/meta-llama-3-70b-instruct`](https://replicate.com/meta/meta-llama-3-70b-instruct) | Text |
 | `/api/replicate/flux-schnell` | POST | $0.005 | [`black-forest-labs/flux-schnell`](https://replicate.com/black-forest-labs/flux-schnell) | Image URLs |
 | `/api/replicate/flux-dev` | POST | $0.03 | [`black-forest-labs/flux-dev`](https://replicate.com/black-forest-labs/flux-dev) | Image URLs |
+| `/api/replicate/flux-1.1-pro` | POST | $0.04 | [`black-forest-labs/flux-1.1-pro`](https://replicate.com/black-forest-labs/flux-1.1-pro) | Image URLs |
+| `/api/replicate/speech-02-turbo` | POST | $0.06 | [`minimax/speech-02-turbo`](https://replicate.com/minimax/speech-02-turbo) | Audio URLs (text-to-speech) |
 
 ### Request body
 
-The body is a JSON object, validated with [zod](https://zod.dev). Any key not listed below is rejected.
+The body is a JSON object, validated with [zod](https://zod.dev). Any key not listed below is rejected. Every model takes `prompt`, so an agent can call any model the same way. For the speech model, `prompt` is the text to speak and is sent to Replicate as its `text` input.
 
 | Field | Models | Rule |
 | --- | --- | --- |
-| `prompt` | all | **Required.** A string of 1–4000 characters. |
+| `prompt` | all | **Required.** A string of 1–4000 characters (1–1000 for speech). |
 | `system_prompt` | text | A string of up to 4000 characters. |
 | `max_tokens` | text | An integer from 1 to 2048. Default 512. |
 | `temperature` | text | A number from 0 to 2. Default 0.7. |
@@ -200,6 +202,10 @@ The body is a JSON object, validated with [zod](https://zod.dev). Any key not li
 | `output_format` | image | `webp` (default), `png` or `jpg`. |
 | `seed` | image | An integer ≥ 0. |
 | `guidance` | `flux-dev` | A number from 0 to 10. |
+| `prompt_upsampling` | `flux-1.1-pro` | A boolean. |
+| `voice_id` | speech | One of `Wise_Woman` (default), `Friendly_Person`, `Deep_Voice_Man`, `Calm_Woman`, `Casual_Guy`, `Lively_Girl`, `Patient_Man`. |
+| `speed` | speech | A number from 0.5 to 2. Default 1. |
+| `emotion` | speech | One of `auto` (default), `neutral`, `happy`, `sad`, `angry`, `fearful`, `disgusted`, `surprised`. |
 
 ### Response
 
@@ -217,7 +223,7 @@ The body is a JSON object, validated with [zod](https://zod.dev). Any key not li
 }
 ```
 
-`output` is a string for text models and an array of URLs for image models. Without `REPLICATE_API_TOKEN`, `mock` is `true` and `output` is a placeholder.
+`output` is a string for text models and an array of file URLs for image and speech models. Without `REPLICATE_API_TOKEN`, `mock` is `true`, a `note` field explains why, and `output` is a placeholder: sample text, a placeholder image URL, or `null` for speech.
 
 ### Status codes
 
@@ -232,7 +238,7 @@ The body is a JSON object, validated with [zod](https://zod.dev). Any key not li
 
 ### Adding a model
 
-Add an entry to `MODELS` in [`lib/replicate.ts`](lib/replicate.ts) with a slug, the Replicate `owner/name`, a price, defaults and an input schema. The model then shows up automatically on the landing page, in `/api/models` and at `/api/replicate/<slug>`. Only [official models](https://replicate.com/collections/official), which run without a pinned version, work without code changes.
+Add an entry to `MODELS` in [`lib/replicate.ts`](lib/replicate.ts) with a slug, the Replicate `owner/name`, a price, defaults and an input schema. If Replicate names the main input something other than `prompt`, add an `inputMap`, as the speech model does. The model then shows up automatically on the landing page, in `/api/models` and at `/api/replicate/<slug>`. Only [official models](https://replicate.com/collections/official), which run without a pinned version, work without code changes.
 
 ## Design Decisions
 
@@ -268,7 +274,7 @@ The dashboard at `/dashboard` (sign in at `/login`) shows every payment, Replica
 
 ```
 app/
-  page.tsx                      Landing page (model catalog, how it works, quickstart)
+  page.tsx                      Landing page (hero, model catalog, how it works, quickstart)
   login/page.tsx                Sign-in for the seller dashboard
   dashboard/                    Seller dashboard (payments, balance, withdrawals)
   api/models/route.ts           Free model catalog
@@ -297,10 +303,11 @@ The tests mock Circle Gateway, Supabase and Replicate, so they need no network a
 
 - **`lib/replicate.test.ts`:**
   - the catalog is consistent, and every model's example body passes validation
-  - input validation: missing, empty or oversized prompts, wrong types, out-of-range values, unknown keys
+  - input validation: missing, empty or oversized prompts, wrong types, out-of-range values, unknown keys, and options that only one model accepts
+  - the speech model's `prompt` → `text` mapping and its own limits
   - output normalization
-  - mock mode
-  - the Replicate client: immediate success, success after polling, upstream errors, timeout with cancellation
+  - mock mode for every model kind
+  - the Replicate client: immediate success, success after polling, an audio result, upstream errors, timeout with cancellation
 - **`lib/x402.test.ts`:**
   - the 402 response and its decodable payment requirements, including the atomic USDC amount
   - failed verification
@@ -347,6 +354,8 @@ The dashboard uses a hard-coded demo account for local development:
 | `admin@example.com` | `123456` |
 
 ## Credits
+
+The landing page's hero image is a stock photo loaded from `aistockshub.com`. It isn't stored in this repository.
 
 This project builds on Circle's Arc Nanopayments sample application, licensed under [Apache-2.0](LICENSE). The Replicate integration, landing page, buyer agent, tests and CI were added on top of it. Files from the original sample keep their Circle copyright headers.
 

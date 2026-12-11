@@ -18,7 +18,7 @@ const DEPOSIT_AMOUNT = process.env.DEPOSIT_AMOUNT ?? "1";
 interface CatalogModel {
   slug: string;
   name: string;
-  kind: "text" | "image";
+  kind: "text" | "image" | "audio";
   price: string;
   endpoint: string;
   example_body: { prompt: string };
@@ -27,6 +27,7 @@ interface CatalogModel {
 interface ModelResult {
   output: string | string[] | null;
   mock: boolean;
+  note?: string;
   prediction_id: string | null;
 }
 
@@ -56,7 +57,7 @@ const catalog = (await catalogRes.json()) as { live: boolean; models: CatalogMod
 
 console.log(`Catalog from ${BASE_URL}/api/models (Replicate ${catalog.live ? "live" : "mock"} mode):`);
 for (const m of catalog.models) {
-  console.log(`  ${m.slug.padEnd(14)} ${m.price.padStart(7)} USDC  ${m.kind.padEnd(5)}  ${m.name}`);
+  console.log(`  ${m.slug.padEnd(16)} ${m.price.padStart(7)} USDC  ${m.kind.padEnd(5)}  ${m.name}`);
 }
 if (list) process.exit(0);
 
@@ -105,8 +106,9 @@ for (const m of targets) {
     totalSpent += parseFloat(result.formattedAmount);
     const out = result.data.output;
     console.log(`  paid ${result.formattedAmount} USDC in ${Date.now() - start}ms${result.data.mock ? " [mock output]" : ""}`);
-    if (Array.isArray(out)) out.forEach((url) => console.log(`  image: ${url}`));
-    else console.log(`  ${String(out).trim().split("\n").join("\n  ")}`);
+    if (Array.isArray(out)) out.forEach((url) => console.log(`  ${m.kind}: ${url}`));
+    else if (out != null) console.log(`  ${String(out).trim().split("\n").join("\n  ")}`);
+    if (result.data.note) console.log(`  (${result.data.note})`);
   } catch (err) {
     console.error(`  FAILED: ${(err as Error).message}`);
   }

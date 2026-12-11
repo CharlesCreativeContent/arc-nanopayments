@@ -66,12 +66,6 @@ function buildPaymentRequirements(price: string) {
   };
 }
 
-/**
- * Wraps a Next.js route handler with Circle Gateway payment verification.
- *
- * Follows fred-mvp's approach: manually constructs payment requirements with
- * the Gateway batching `extra` field and calls BatchFacilitatorClient directly.
- */
 export interface GatewayOptions {
   /** Shown to buyers in the 402 `resource.description` */
   description?: string;
@@ -83,6 +77,17 @@ export interface GatewayOptions {
   settleOnSuccess?: boolean;
 }
 
+/**
+ * Wraps a Next.js route handler with an x402 paywall settled through Circle
+ * Gateway.
+ *
+ * - No `PAYMENT-SIGNATURE` header: returns 402 with base64 JSON payment
+ *   requirements (Gateway batched scheme on Arc Testnet) in `PAYMENT-REQUIRED`.
+ * - With a signature: verifies it with `BatchFacilitatorClient`, settles,
+ *   records the payment in Supabase, and runs the handler. With
+ *   `settleOnSuccess`, the handler runs before settlement and a non-2xx
+ *   response skips settlement entirely.
+ */
 export function withGateway(
   handler: (req: NextRequest) => Promise<NextResponse>,
   price: string,

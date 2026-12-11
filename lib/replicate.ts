@@ -10,13 +10,16 @@
 
 import { z } from "zod";
 
-export type ModelKind = "text" | "image";
+export type ModelKind = "text" | "image" | "audio";
 
-const prompt = z
-  .string({ required_error: "is required" })
-  .trim()
-  .min(1, "must not be empty")
-  .max(4000, "must be 4000 characters or fewer");
+const promptField = (max: number) =>
+  z
+    .string({ required_error: "is required" })
+    .trim()
+    .min(1, "must not be empty")
+    .max(max, `must be ${max} characters or fewer`);
+
+const prompt = promptField(4000);
 
 const textInput = z
   .object({
@@ -43,6 +46,42 @@ const fluxDevInput = imageInput
   .extend({ guidance: z.number().min(0).max(10).optional() })
   .strict();
 
+const fluxProInput = imageInput
+  .extend({ prompt_upsampling: z.boolean().optional() })
+  .strict();
+
+/** Preset voices offered for text-to-speech (a subset of MiniMax's system voices). */
+export const VOICES = [
+  "Wise_Woman",
+  "Friendly_Person",
+  "Deep_Voice_Man",
+  "Calm_Woman",
+  "Casual_Guy",
+  "Lively_Girl",
+  "Patient_Man",
+] as const;
+
+// Speech is billed by input length, so the prompt cap is lower.
+const speechInput = z
+  .object({
+    prompt: promptField(1000),
+    voice_id: z.enum(VOICES).optional(),
+    speed: z.number().min(0.5).max(2).optional(),
+    emotion: z
+      .enum([
+        "auto",
+        "neutral",
+        "happy",
+        "sad",
+        "angry",
+        "fearful",
+        "disgusted",
+        "surprised",
+      ])
+      .optional(),
+  })
+  .strict();
+
 export interface ReplicateModel {
   /** URL-safe identifier used in `/api/replicate/<slug>` */
   slug: string;
@@ -58,6 +97,12 @@ export interface ReplicateModel {
   defaults: Record<string, unknown>;
   /** Schema for the caller's request body */
   schema: z.AnyZodObject;
+  /**
+   * Renames from this API's field names to Replicate's. Every model takes
+   * `prompt` here, so agents can call any model the same way; speech models
+   * receive it as Replicate's `text` input.
+   */
+  inputMap?: Record<string, string>;
   example: { prompt: string };
 }
 
@@ -110,6 +155,35 @@ export const MODELS: ReplicateModel[] = [
     schema: fluxDevInput,
     example: { prompt: "A robot paying for coffee with a tap of its wrist" },
   },
+  {
+    slug: "flux-1.1-pro",
+    model: "black-forest-labs/flux-1.1-pro",
+    name: "FLUX1.1 [pro]",
+    provider: "Black Forest Labs",
+    kind: "image",
+    price: "$0.04",
+    description: "Top-tier image quality and prompt adherence.",
+    defaults: { aspect_ratio: "1:1", output_format: "webp" },
+    schema: fluxProInput,
+    example: {
+      prompt: "A product photo of a hardware wallet on a marble desk",
+    },
+  },
+  {
+    slug: "speech-02-turbo",
+    model: "minimax/speech-02-turbo",
+    name: "Speech-02 Turbo",
+    provider: "MiniMax",
+    kind: "audio",
+    price: "$0.06",
+    description: "Text-to-speech with preset voices and emotion control.",
+    defaults: { voice_id: "Wise_Woman", speed: 1, emotion: "auto" },
+    schema: speechInput,
+    inputMap: { prompt: "text" },
+    example: {
+      prompt: "Your payment of one tenth of a cent has been received.",
+    },
+  },
 ];
 
 export function getModel(slug: string): ReplicateModel | undefined {
@@ -151,11 +225,17 @@ export function buildInput(
   const parsed = m.schema.safeParse(body);
   if (!parsed.success) {
     const error = parsed.error.issues
-      .map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message))
+      .map((i) =>
+        i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message,
+      )
       .join("; ");
     return { error };
   }
-  return { input: { ...m.defaults, ...parsed.data } };
+  const input: Record<string, unknown> = { ...m.defaults };
+  for (const [key, value] of Object.entries(parsed.data)) {
+    input[m.inputMap?.[key] ?? key] = value;
+  }
+  return { input };
 }
 
 /** Thrown when Replicate fails or does not finish in time. */
@@ -188,6 +268,8 @@ export interface ModelResult {
   output: string | string[] | null;
   metrics?: Record<string, unknown>;
   mock: boolean;
+  /** Present on mock results only */
+  note?: string;
   timestamp: string;
 }
 
@@ -205,22 +287,36 @@ export function normalizeOutput(
   if (kind === "text") {
     return Array.isArray(output) ? output.join("") : String(output);
   }
-  // Image models return a URL or an array of URLs
+  // Image and audio models return a file URL or an array of them
   return Array.isArray(output) ? output.map(String) : [String(output)];
 }
 
-function mockResult(m: ReplicateModel, input: Record<string, unknown>): ModelResult {
+const MOCK_OUTPUT: Record<
+  ModelKind,
+  (m: ReplicateModel, prompt: string) => ModelResult["output"]
+> = {
+  text: (m, prompt) =>
+    `[mock ${m.name}] A real completion for "${prompt}" would appear here.`,
+  image: (m) => [
+    `https://placehold.co/768x768/png?text=${encodeURIComponent(m.name)}`,
+  ],
+  audio: () => null,
+};
+
+function mockResult(
+  m: ReplicateModel,
+  input: Record<string, unknown>,
+): ModelResult {
+  const promptText = String(input.prompt ?? input.text ?? "");
   return {
     model: m.model,
     slug: m.slug,
     kind: m.kind,
     prediction_id: null,
     status: "succeeded",
-    output:
-      m.kind === "text"
-        ? `[mock ${m.name}] Set REPLICATE_API_TOKEN to get a real completion for: "${String(input.prompt)}"`
-        : [`https://placehold.co/768x768/png?text=${encodeURIComponent(m.name)}`],
+    output: MOCK_OUTPUT[m.kind](m, promptText),
     mock: true,
+    note: "Mock output: set REPLICATE_API_TOKEN on the server for real model results.",
     timestamp: new Date().toISOString(),
   };
 }
@@ -242,7 +338,8 @@ export async function runModel(
   if (!token) return mockResult(m, input);
 
   const deadline = Date.now() + timeoutMs;
-  const secondsLeft = () => Math.max(1, Math.floor((deadline - Date.now()) / 1000));
+  const secondsLeft = () =>
+    Math.max(1, Math.floor((deadline - Date.now()) / 1000));
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
@@ -257,7 +354,10 @@ export async function runModel(
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new ModelError(`Replicate returned ${res.status}: ${detail.slice(0, 500)}`, 502);
+    throw new ModelError(
+      `Replicate returned ${res.status}: ${detail.slice(0, 500)}`,
+      502,
+    );
   }
   let prediction = (await res.json()) as Prediction;
 
@@ -268,7 +368,10 @@ export async function runModel(
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     const poll = await fetch(prediction.urls.get, { headers });
     if (!poll.ok) {
-      throw new ModelError(`Polling prediction failed with ${poll.status}`, 502);
+      throw new ModelError(
+        `Polling prediction failed with ${poll.status}`,
+        502,
+      );
     }
     prediction = (await poll.json()) as Prediction;
   }
@@ -276,7 +379,9 @@ export async function runModel(
   if (pending()) {
     // Out of time: cancel so the prediction stops consuming Replicate credit.
     if (prediction.urls?.cancel) {
-      await fetch(prediction.urls.cancel, { method: "POST", headers }).catch(() => {});
+      await fetch(prediction.urls.cancel, { method: "POST", headers }).catch(
+        () => {},
+      );
     }
     throw new ModelError(
       `Prediction ${prediction.id} did not finish within ${Math.round(timeoutMs / 1000)}s`,

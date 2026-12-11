@@ -28,7 +28,11 @@ function makeHandler(m: ReplicateModel) {
       console.error(`[replicate] ${m.model} failed (${status}):`, message);
       // Non-2xx means `withGateway` skips settlement: the buyer is not charged.
       return NextResponse.json(
-        { error: status === 504 ? "Model timed out" : "Model call failed", message, charged: false },
+        {
+          error: status === 504 ? "Model timed out" : "Model call failed",
+          message,
+          charged: false,
+        },
         { status },
       );
     }
@@ -64,7 +68,13 @@ export async function POST(
   }
 
   // Reject bad input before asking the buyer to pay.
-  const check = buildInput(m, await req.clone().json().catch(() => null));
+  const check = buildInput(
+    m,
+    await req
+      .clone()
+      .json()
+      .catch(() => null),
+  );
   if ("error" in check) {
     return NextResponse.json({ error: check.error }, { status: 400 });
   }

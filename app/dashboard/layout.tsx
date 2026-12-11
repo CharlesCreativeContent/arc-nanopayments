@@ -32,7 +32,12 @@ export default function DashboardLayout({
         <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <TopBarGatewayControls />
           <form action={logout}>
-            <Button variant="ghost" size="icon" type="submit">
+            <Button
+              variant="ghost"
+              size="icon"
+              type="submit"
+              aria-label="Sign out"
+            >
               <LogOut size={16} className="text-muted-foreground" />
             </Button>
           </form>
