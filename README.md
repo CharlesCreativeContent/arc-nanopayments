@@ -6,7 +6,7 @@ This demo lets an AI agent pay for and use [Replicate](https://replicate.com) te
 
 Each model sits behind an [x402](https://www.x402.org/) `402 Payment Required` paywall. For each request, the agent signs an offchain USDC authorization and gets the model output back. It needs no Replicate account, API key or subscription. Circle Gateway batches the signed authorizations into a single onchain settlement, which is what makes a $0.001 call economical.
 
-<img alt="Model catalog on the landing page" src="public/landing.png" />
+<img alt="Landing page hero: robots at trading desks under the headline &quot;Let your agent pay for AI models, one call at a time.&quot;" src="public/landing.png" />
 
 The app has two sides:
 
