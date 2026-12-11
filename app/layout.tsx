@@ -28,8 +28,9 @@ const defaultUrl = process.env.VERCEL_URL
 
 export const metadata: Metadata = {
   metadataBase: new URL(defaultUrl),
-  title: "Arc Nanopayments Demo",
-  description: "Arc nanopayments demo application",
+  title: "Arc × Replicate — Pay-per-call AI models for agents",
+  description:
+    "Agents pay for Replicate models per call with USDC nanopayments on Arc, using x402 and Circle Gateway.",
 };
 
 const geistSans = Geist({

@@ -67,10 +67,22 @@ function buildPaymentRequirements(price: string) {
  * Follows fred-mvp's approach: manually constructs payment requirements with
  * the Gateway batching `extra` field and calls BatchFacilitatorClient directly.
  */
+export interface GatewayOptions {
+  /** Shown to buyers in the 402 `resource.description` */
+  description?: string;
+  /**
+   * Verify the payment, run the handler, and only settle if the handler
+   * returns a 2xx response. Used for upstream calls (e.g. Replicate) that can
+   * fail, so buyers are not charged for failed work.
+   */
+  settleOnSuccess?: boolean;
+}
+
 export function withGateway(
   handler: (req: NextRequest) => Promise<NextResponse>,
   price: string,
   endpoint: string,
+  options: GatewayOptions = {},
 ) {
   const requirements = buildPaymentRequirements(price);
 
@@ -85,7 +97,8 @@ export function withGateway(
         x402Version: 2,
         resource: {
           url: endpoint,
-          description: `Paid resource (${price} USDC)`,
+          description:
+            options.description ?? `Paid resource (${price} USDC)`,
           mimeType: "application/json",
         },
         accepts: [requirements],
@@ -121,6 +134,18 @@ export function withGateway(
           },
           { status: 402 },
         );
+      }
+
+      // Optionally do the work first, and skip settlement if it failed
+      let response: NextResponse | null = null;
+      if (options.settleOnSuccess) {
+        response = await handler(req);
+        if (!response.ok) {
+          console.log(
+            `[x402] Handler failed (${response.status}) for ${endpoint}; payment not settled`,
+          );
+          return response;
+        }
       }
 
       const settleResult = await facilitator.settle(
@@ -164,8 +189,8 @@ export function withGateway(
         `[x402] Payment settled: ${endpoint} — ${amountUsdc} USDC from ${payer}`,
       );
 
-      // Call the actual route handler
-      const response = await handler(req);
+      // Call the actual route handler (unless it already ran)
+      if (!response) response = await handler(req);
 
       // Forward settlement info to the client
       const settleResponseHeader = Buffer.from(
