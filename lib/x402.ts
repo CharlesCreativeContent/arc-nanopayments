@@ -17,7 +17,7 @@
  */
 
 import { BatchFacilitatorClient } from "@circle-fin/x402-batching/server";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 
 // Arc Testnet contract addresses (from @circle-fin/x402-batching SDK)
@@ -29,10 +29,15 @@ export const sellerAddress = process.env.SELLER_ADDRESS as `0x${string}`;
 
 const facilitator = new BatchFacilitatorClient();
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-);
+// Created on first use, so the unpaid 402 path works before Supabase is configured.
+let supabase: SupabaseClient | null = null;
+function getSupabase(): SupabaseClient {
+  supabase ??= createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  );
+  return supabase;
+}
 
 interface PaymentPayload {
   x402Version: number;
@@ -61,16 +66,33 @@ function buildPaymentRequirements(price: string) {
   };
 }
 
+export interface GatewayOptions {
+  /** Shown to buyers in the 402 `resource.description` */
+  description?: string;
+  /**
+   * Verify the payment, run the handler, and only settle if the handler
+   * returns a 2xx response. Used for upstream calls (e.g. Replicate) that can
+   * fail, so buyers are not charged for failed work.
+   */
+  settleOnSuccess?: boolean;
+}
+
 /**
- * Wraps a Next.js route handler with Circle Gateway payment verification.
+ * Wraps a Next.js route handler with an x402 paywall settled through Circle
+ * Gateway.
  *
- * Follows fred-mvp's approach: manually constructs payment requirements with
- * the Gateway batching `extra` field and calls BatchFacilitatorClient directly.
+ * - No `PAYMENT-SIGNATURE` header: returns 402 with base64 JSON payment
+ *   requirements (Gateway batched scheme on Arc Testnet) in `PAYMENT-REQUIRED`.
+ * - With a signature: verifies it with `BatchFacilitatorClient`, settles,
+ *   records the payment in Supabase, and runs the handler. With
+ *   `settleOnSuccess`, the handler runs before settlement and a non-2xx
+ *   response skips settlement entirely.
  */
 export function withGateway(
   handler: (req: NextRequest) => Promise<NextResponse>,
   price: string,
   endpoint: string,
+  options: GatewayOptions = {},
 ) {
   const requirements = buildPaymentRequirements(price);
 
@@ -85,7 +107,8 @@ export function withGateway(
         x402Version: 2,
         resource: {
           url: endpoint,
-          description: `Paid resource (${price} USDC)`,
+          description:
+            options.description ?? `Paid resource (${price} USDC)`,
           mimeType: "application/json",
         },
         accepts: [requirements],
@@ -123,6 +146,18 @@ export function withGateway(
         );
       }
 
+      // Optionally do the work first, and skip settlement if it failed
+      let response: NextResponse | null = null;
+      if (options.settleOnSuccess) {
+        response = await handler(req);
+        if (!response.ok) {
+          console.log(
+            `[x402] Handler failed (${response.status}) for ${endpoint}; payment not settled`,
+          );
+          return response;
+        }
+      }
+
       const settleResult = await facilitator.settle(
         paymentPayload,
         requirements,
@@ -147,7 +182,7 @@ export function withGateway(
       ).toString();
       const payer = settleResult.payer ?? verifyResult.payer ?? "unknown";
 
-      const { error } = await supabase.from("payment_events").insert({
+      const { error } = await getSupabase().from("payment_events").insert({
         endpoint,
         payer,
         amount_usdc: amountUsdc,
@@ -164,8 +199,8 @@ export function withGateway(
         `[x402] Payment settled: ${endpoint} — ${amountUsdc} USDC from ${payer}`,
       );
 
-      // Call the actual route handler
-      const response = await handler(req);
+      // Call the actual route handler (unless it already ran)
+      if (!response) response = await handler(req);
 
       // Forward settlement info to the client
       const settleResponseHeader = Buffer.from(
